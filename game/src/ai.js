@@ -1,134 +1,75 @@
-import { TERRAIN } from "./config.js";
-import { attackTiles, reachableTiles } from "./pathfinding.js";
-import { forecast } from "./combat.js";
+// Enemy AI. Each foe scores every (destination, target) pair it can reach
+// and takes the best: finishing a wounded hero beats raw damage, damage
+// beats advancing, and standing in cover breaks ties. Heroes left at low
+// health are hunted first — the pack focuses the weak.
 
-const keyOf = (x, y) => `${x},${y}`;
-const distance = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+import { CLASSES } from './config.js';
+import { aliveUnits, terrainAt } from './state.js';
+import { manhattan, reachableTiles } from './pathfinding.js';
+import { forecast, resolveAction, validTargets } from './combat.js';
 
-export function planEnemyTurn(game) {
-  const enemies = game.units
-    .filter((unit) => unit.side === "enemy" && unit.hp > 0)
-    .slice()
-    .sort((a, b) => (a.turnOrder ?? 0) - (b.turnOrder ?? 0));
-  const players = game.units.filter((unit) => unit.side === "player" && unit.hp > 0);
-  const positions = new Map(game.units.map((unit) => [unit.id, { x: unit.x, y: unit.y }]));
-  const plans = [];
-
-  const proxyFor = (actingUnit) => ({
-    units: game.units,
-    terrainAt: (x, y) => game.terrainAt(x, y),
-    unitAt(x, y) {
-      for (const unit of game.units) {
-        const position = positions.get(unit.id);
-        if (position?.x === x && position?.y === y && unit.hp > 0) return unit;
-      }
-      return null;
-    },
-  });
-
-  for (const original of enemies) {
-    const start = positions.get(original.id);
-    if (!start || original.hp <= 0) continue;
-
-    const unit = { ...original, x: start.x, y: start.y };
-    const localGame = proxyFor(unit);
-    const reachable = reachableTiles(localGame, unit);
-    const destinations = [...reachable.values()];
-    const stayingKey = keyOf(unit.x, unit.y);
-    if (!reachable.has(stayingKey)) {
-      destinations.push({ x: unit.x, y: unit.y, cost: 0, prev: null });
-    }
-
-    let bestAttack = null;
-    for (const tile of destinations) {
-      const tiles = attackTiles(localGame, unit, tile.x, tile.y);
-      for (const target of players) {
-        if (target.hp <= 0) continue;
-        const position = positions.get(target.id);
-        if (!position || !tiles.has(keyOf(position.x, position.y))) continue;
-
-        const targetAtTile = { ...target, x: position.x, y: position.y };
-        const attackerAtTile = { ...unit, x: tile.x, y: tile.y };
-        const estimate = forecast(localGame, attackerAtTile, targetAtTile);
-        const expectedDamage = estimate.dmg * estimate.hit / 100;
-        const killBonus = estimate.dmg >= target.hp ? 50 : 0;
-        const focusBonus = Math.max(0, 18 - target.hp) * 0.35;
-        const exposed = players.reduce((count, player) => {
-          if (player.hp <= 0) return count;
-          const playerPosition = positions.get(player.id);
-          if (!playerPosition) return count;
-          const playerAtPosition = { ...player, x: playerPosition.x, y: playerPosition.y };
-          const range = playerAtPosition.rangeMax;
-          const d = distance(tile, playerAtPosition);
-          return count + (d >= playerAtPosition.rangeMin && d <= range ? 1 : 0);
-        }, 0);
-        const terrain = TERRAIN[game.terrainAt(tile.x, tile.y)];
-        const score = expectedDamage + killBonus + focusBonus - exposed * 1.25 +
-          (terrain?.def ?? 0) * 0.2;
-
-        if (!bestAttack || score > bestAttack.score) {
-          bestAttack = {
-            score,
-            moveTo: tile.x === unit.x && tile.y === unit.y ? null : { x: tile.x, y: tile.y },
-            targetId: target.id,
-          };
-        }
-      }
-    }
-
-    if (bestAttack) {
-      const destination = bestAttack.moveTo ?? { x: unit.x, y: unit.y };
-      positions.set(original.id, destination);
-      plans.push({ unit: original, moveTo: bestAttack.moveTo, targetId: bestAttack.targetId, healTargetId: null });
-      continue;
-    }
-
-    const nearestDistance = players.reduce((minimum, player) => {
-      const position = positions.get(player.id);
-      return position && player.hp > 0
-        ? Math.min(minimum, distance(start, position))
-        : minimum;
-    }, Infinity);
-
-    if (original.boss && nearestDistance > original.move + original.rangeMax + 2) {
-      plans.push({ unit: original, moveTo: null, targetId: null, healTargetId: null });
-      continue;
-    }
-
-    let bestMove = null;
-    for (const tile of destinations) {
-      const nearest = players.reduce((minimum, player) => {
-        const position = positions.get(player.id);
-        return position && player.hp > 0
-          ? Math.min(minimum, distance(tile, position))
-          : minimum;
-      }, Infinity);
-      const terrain = TERRAIN[game.terrainAt(tile.x, tile.y)];
-      const playerRanges = players.reduce((count, player) => {
-        const position = positions.get(player.id);
-        if (!position || player.hp <= 0) return count;
-        const d = distance(tile, position);
-        return count + (d >= player.rangeMin && d <= player.rangeMax ? 1 : 0);
-      }, 0);
-      const score = -nearest + (terrain?.def ?? 0) * 0.35 +
-        (terrain?.avoid ?? 0) * 0.015 - playerRanges * 0.7;
-
-      if (
-        !bestMove ||
-        score > bestMove.score ||
-        (score === bestMove.score && tile.cost < bestMove.cost)
-      ) {
-        bestMove = { score, cost: tile.cost, x: tile.x, y: tile.y };
-      }
-    }
-
-    const moveTo = bestMove && (bestMove.x !== unit.x || bestMove.y !== unit.y)
-      ? { x: bestMove.x, y: bestMove.y }
-      : null;
-    if (moveTo) positions.set(original.id, moveTo);
-    plans.push({ unit: original, moveTo, targetId: null, healTargetId: null });
-  }
-
-  return plans;
+function scoreStrike(state, enemy, fromX, fromY, target) {
+  const fc = forecast(state, enemy, fromX, fromY, target);
+  let score = fc.amount * 10;
+  if (fc.kills) score += 500;
+  // Focus fire: prefer the hero closest to death.
+  score += (1 - target.hp / target.maxHp) * 120;
+  // The cleric is worth hunting.
+  if (target.cls === 'cleric') score += 60;
+  // Splash value.
+  for (const s of fc.splash || []) score += s.amount * 6;
+  // Avoid suicidal counters unless the strike kills.
+  score -= fc.counter * 7;
+  // Prefer ending the move in cover.
+  const terrain = terrainAt(state, fromX, fromY);
+  if (terrain) score += terrain.defense * 8 + terrain.heal * 4;
+  return score;
 }
 
+// Decide one enemy's whole action: where to stand and whom to strike.
+// Returns {x, y, target} — target null means "advance and wait".
+export function planEnemyAction(state, enemy) {
+  const heroes = aliveUnits(state, 'hero');
+  if (heroes.length === 0) return { x: enemy.x, y: enemy.y, target: null };
+  const { dist } = reachableTiles(state, enemy);
+  let best = null;
+
+  for (const k of dist.keys()) {
+    const [x, y] = k.split(',').map(Number);
+    for (const target of validTargets(state, enemy, x, y)) {
+      if (target.side !== 'hero') continue;
+      const score = scoreStrike(state, enemy, x, y, target);
+      if (!best || score > best.score) best = { x, y, target, score };
+    }
+  }
+  if (best) return best;
+
+  // No strike in reach: advance toward the weakest hero, preferring cover.
+  const prey = [...heroes].sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
+  let advance = { x: enemy.x, y: enemy.y, target: null, score: -Infinity };
+  for (const k of dist.keys()) {
+    const [x, y] = k.split(',').map(Number);
+    const terrain = terrainAt(state, x, y);
+    const cover = terrain ? terrain.defense * 2 + terrain.heal : 0;
+    const score = -manhattan(x, y, prey.x, prey.y) * 10 + cover;
+    if (score > advance.score) advance = { x, y, target: null, score };
+  }
+  return advance;
+}
+
+// Run one enemy's action immediately (movement is animated by main.js
+// through the returned plan; this applies the strike itself).
+export function executeEnemyPlan(state, enemy, plan) {
+  enemy.x = plan.x;
+  enemy.y = plan.y;
+  enemy.moved = true;
+  if (plan.target && plan.target.hp > 0) {
+    return resolveAction(state, enemy, plan.target);
+  }
+  enemy.acted = true;
+  return [];
+}
+
+export function enemyClassLabel(enemy) {
+  return CLASSES[enemy.cls].label;
+}
