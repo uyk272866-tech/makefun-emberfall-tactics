@@ -1,93 +1,143 @@
-let audioContext = null;
+// Tiny WebAudio sound effects, synthesized on the fly — no audio files.
+// A soft two-note motif loops under the battle; strikes, heals and
+// level-ups each get a short voice. Everything degrades silently if the
+// browser refuses an AudioContext (autoplay policy, headless renders).
 
-function context() {
+let ctx = null;
+let master = null;
+let musicTimer = null;
+let musicStep = 0;
+
+function ensureContext() {
+  if (ctx) return ctx;
   try {
-    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContextClass) return null;
-    if (!audioContext) audioContext = new AudioContextClass();
-    if (audioContext.state === "suspended") audioContext.resume().catch(() => {});
-    return audioContext;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    ctx = new AC();
+    master = ctx.createGain();
+    master.gain.value = 0.35;
+    master.connect(ctx.destination);
   } catch {
-    return null;
+    ctx = null;
   }
+  return ctx;
 }
 
-function beep({
-  frequency = 440,
-  endFrequency = frequency,
-  duration = 0.12,
-  type = "sine",
-  volume = 0.045,
-  delay = 0,
-} = {}) {
-  try {
-    const ctx = context();
-    if (!ctx) return;
+function tone(freq, start, dur, type, volume, slideTo) {
+  if (!ctx) return;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, start);
+  if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, start + dur);
+  gain.gain.setValueAtTime(volume, start);
+  gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+  osc.connect(gain).connect(master);
+  osc.start(start);
+  osc.stop(start + dur + 0.02);
+}
 
-    const start = ctx.currentTime + delay;
-    const oscillator = ctx.createOscillator();
-    const gain = ctx.createGain();
-
-    oscillator.type = type;
-    oscillator.frequency.setValueAtTime(Math.max(1, frequency), start);
-    oscillator.frequency.exponentialRampToValueAtTime(Math.max(1, endFrequency), start + duration);
-
-    gain.gain.setValueAtTime(0.0001, start);
-    gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, volume), start + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
-
-    oscillator.connect(gain);
-    gain.connect(ctx.destination);
-    oscillator.start(start);
-    oscillator.stop(start + duration + 0.015);
-    oscillator.onended = () => {
-      try {
-        oscillator.disconnect();
-        gain.disconnect();
-      } catch {
-        // Audio cleanup is best effort.
-      }
-    };
-  } catch {
-    // Audio is optional; unavailable or blocked audio never interrupts play.
-  }
+function noiseBurst(start, dur, volume, filterFreq) {
+  if (!ctx) return;
+  const len = Math.floor(ctx.sampleRate * dur);
+  const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  const src = ctx.createBufferSource();
+  src.buffer = buffer;
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.value = filterFreq;
+  const gain = ctx.createGain();
+  gain.gain.value = volume;
+  src.connect(filter).connect(gain).connect(master);
+  src.start(start);
 }
 
 export const sfx = {
+  unlock() {
+    const c = ensureContext();
+    if (c && c.state === 'suspended') c.resume();
+  },
   select() {
-    beep({ frequency: 560, endFrequency: 700, duration: 0.07, volume: 0.025 });
+    if (!ensureContext()) return;
+    tone(660, ctx.currentTime, 0.08, 'sine', 0.12);
   },
   move() {
-    beep({ frequency: 300, endFrequency: 470, duration: 0.1, type: "triangle" });
+    if (!ensureContext()) return;
+    noiseBurst(ctx.currentTime, 0.12, 0.05, 900);
   },
   hit() {
-    beep({ frequency: 170, endFrequency: 90, duration: 0.12, type: "square", volume: 0.035 });
-  },
-  miss() {
-    beep({ frequency: 520, endFrequency: 350, duration: 0.1, type: "triangle", volume: 0.03 });
+    if (!ensureContext()) return;
+    const t = ctx.currentTime;
+    noiseBurst(t, 0.16, 0.22, 2400);
+    tone(160, t, 0.14, 'triangle', 0.18, 80);
   },
   crit() {
-    beep({ frequency: 260, endFrequency: 900, duration: 0.2, type: "sawtooth", volume: 0.045 });
-    beep({ frequency: 520, endFrequency: 1040, duration: 0.18, delay: 0.06, volume: 0.035 });
+    if (!ensureContext()) return;
+    const t = ctx.currentTime;
+    noiseBurst(t, 0.22, 0.28, 3200);
+    tone(880, t, 0.18, 'square', 0.08, 220);
+    tone(1320, t + 0.05, 0.2, 'sine', 0.12);
   },
-  death() {
-    beep({ frequency: 220, endFrequency: 55, duration: 0.34, type: "triangle", volume: 0.04 });
+  counter() {
+    if (!ensureContext()) return;
+    const t = ctx.currentTime;
+    noiseBurst(t, 0.14, 0.16, 1800);
+    tone(220, t, 0.12, 'triangle', 0.14, 110);
   },
   heal() {
-    beep({ frequency: 480, endFrequency: 760, duration: 0.2, type: "sine", volume: 0.035 });
-    beep({ frequency: 720, endFrequency: 960, duration: 0.16, delay: 0.1, volume: 0.025 });
+    if (!ensureContext()) return;
+    const t = ctx.currentTime;
+    tone(523, t, 0.25, 'sine', 0.12);
+    tone(784, t + 0.12, 0.3, 'sine', 0.12);
+    tone(1046, t + 0.24, 0.35, 'sine', 0.1);
+  },
+  death() {
+    if (!ensureContext()) return;
+    const t = ctx.currentTime;
+    tone(392, t, 0.4, 'triangle', 0.16, 98);
+    noiseBurst(t, 0.3, 0.1, 600);
+  },
+  levelup() {
+    if (!ensureContext()) return;
+    const t = ctx.currentTime;
+    [523, 659, 784, 1046].forEach((f, i) => tone(f, t + i * 0.09, 0.22, 'sine', 0.13));
   },
   turn() {
-    beep({ frequency: 330, endFrequency: 440, duration: 0.12, type: "triangle" });
-    beep({ frequency: 440, endFrequency: 660, duration: 0.14, delay: 0.12, type: "triangle" });
+    if (!ensureContext()) return;
+    const t = ctx.currentTime;
+    tone(440, t, 0.15, 'sine', 0.1);
+    tone(587, t + 0.13, 0.2, 'sine', 0.1);
   },
-  win() {
-    beep({ frequency: 392, endFrequency: 523, duration: 0.18, delay: 0, volume: 0.04 });
-    beep({ frequency: 523, endFrequency: 659, duration: 0.18, delay: 0.16, volume: 0.04 });
-    beep({ frequency: 659, endFrequency: 784, duration: 0.32, delay: 0.32, volume: 0.045 });
+  victory() {
+    if (!ensureContext()) return;
+    const t = ctx.currentTime;
+    [523, 659, 784, 1046, 784, 1046].forEach((f, i) =>
+      tone(f, t + i * 0.16, 0.32, 'triangle', 0.14),
+    );
   },
-  lose() {
-    beep({ frequency: 392, endFrequency: 294, duration: 0.2, delay: 0, volume: 0.04 });
-    beep({ frequency: 294, endFrequency: 196, duration: 0.3, delay: 0.18, volume: 0.04 });
+  defeat() {
+    if (!ensureContext()) return;
+    const t = ctx.currentTime;
+    [392, 370, 349, 311].forEach((f, i) => tone(f, t + i * 0.22, 0.4, 'triangle', 0.14));
   },
 };
+
+// A quiet plucked motif in D minor, one note every half second.
+const MOTIF = [293.66, 0, 349.23, 440, 0, 349.23, 293.66, 0, 261.63, 0, 293.66, 349.23, 0, 0, 220, 0];
+
+export function startMusic() {
+  if (!ensureContext() || musicTimer) return;
+  musicTimer = setInterval(() => {
+    if (!ctx || ctx.state !== 'running') return;
+    const freq = MOTIF[musicStep % MOTIF.length];
+    musicStep += 1;
+    if (freq > 0) tone(freq, ctx.currentTime, 0.45, 'triangle', 0.045);
+  }, 500);
+}
+
+export function stopMusic() {
+  if (musicTimer) clearInterval(musicTimer);
+  musicTimer = null;
+}
