@@ -1,161 +1,103 @@
-// game/src/config.js
+// Emberfall Tactics — shared constants: board geometry, terrain rules, unit classes.
+// Every other module reads its numbers from here so balance lives in one place.
 
-// Board layout
-export const TILE = 64;
 export const COLS = 12;
 export const ROWS = 9;
+export const TILE = 64;
 export const BOARD_X = 24;
-export const BOARD_Y = 72;
+export const BOARD_Y = 96;
+export const VIEW_W = 1152;
+export const VIEW_H = 720;
+export const PANEL_X = BOARD_X + COLS * TILE + 20;
 
-// Terrain movement and defense
+// Terrain kinds. moveCost Infinity means impassable.
+// defense: flat damage shaved off attacks against a unit standing here.
+// rangeBonus: extra attack range granted to a unit standing here.
+// heal: hit points restored at the start of the owner's turn.
 export const TERRAIN = {
-  plain: {
-    name: "Embergrass",
-    moveCost: 1,
-    def: 0,
-    avoid: 0,
-    color: { base: "#526c4b", dark: "#354a3b", light: "#82905a" },
-  },
-  forest: {
-    name: "Ashenwood",
-    moveCost: 2,
-    def: 1,
-    avoid: 20,
-    color: { base: "#29493f", dark: "#172f32", light: "#54775a" },
-  },
-  hill: {
-    name: "Cinder Rise",
-    moveCost: 2,
-    def: 1,
-    avoid: 10,
-    rangeBonus: 1,
-    color: { base: "#8a7250", dark: "#594c43", light: "#c19a60" },
-  },
-  water: {
-    name: "Blackwater",
-    moveCost: Infinity,
-    def: 0,
-    avoid: 0,
-    color: { base: "#294e68", dark: "#1a304b", light: "#527c8a" },
-  },
-  fort: {
-    name: "Oldwatch Fort",
-    moveCost: 1,
-    def: 2,
-    avoid: 15,
-    heal: 6,
-    color: { base: "#77766e", dark: "#464d54", light: "#b5a982" },
-  },
-  bridge: {
-    name: "Stonebridge",
-    moveCost: 1,
-    def: 0,
-    avoid: 0,
-    color: { base: "#9a7952", dark: "#625344", light: "#c8a36c" },
-  },
+  plain:    { name: 'Plain',    moveCost: 1,        defense: 0, rangeBonus: 0, heal: 0, color: '#7fa653', edge: '#6b8f45' },
+  forest:   { name: 'Forest',   moveCost: 2,        defense: 3, rangeBonus: 0, heal: 0, color: '#3e6b35', edge: '#33592b' },
+  hill:     { name: 'Highland', moveCost: 2,        defense: 1, rangeBonus: 1, heal: 0, color: '#b09a63', edge: '#97824f' },
+  fort:     { name: 'Fort',     moveCost: 1,        defense: 2, rangeBonus: 0, heal: 4, color: '#9a8f7d', edge: '#7d7260' },
+  river:    { name: 'River',    moveCost: Infinity, defense: 0, rangeBonus: 0, heal: 0, color: '#3d6e9e', edge: '#2f5982' },
+  bridge:   { name: 'Bridge',   moveCost: 1,        defense: 0, rangeBonus: 0, heal: 0, color: '#8a6a44', edge: '#6f5434' },
 };
 
-// Unit classes
+// Map legend characters used by maps.js.
+export const LEGEND = {
+  '.': 'plain',
+  'T': 'forest',
+  '^': 'hill',
+  'F': 'fort',
+  '~': 'river',
+  '=': 'bridge',
+};
+
+// Unit classes. range is [min, max] Manhattan distance for a normal attack.
+// splash: enemies adjacent to the target take half damage (mage).
+// healPower: the cleric heals an ally instead of attacking.
+// crit: percent chance of a critical hit for 1.5x damage.
 export const CLASSES = {
   knight: {
-    name: "Knight",
-    hp: 26,
-    atk: 9,
-    def: 6,
-    spd: 5,
-    move: 4,
-    range: [1, 1],
-    hit: 90,
-    crit: 5,
-    color: "#39b6a2",
-    accent: "#f0c66d",
-    desc: "Steadfast front-line fighter",
+    label: 'Knight', glyph: 'K', hp: 30, atk: 11, def: 6, move: 4,
+    range: [1, 1], crit: 5, splash: false, healPower: 0,
+    blurb: 'Armored front line. Shrugs off blows.',
+    color: '#d8b25a', dark: '#8a6d2a',
   },
   archer: {
-    name: "Archer",
-    hp: 18,
-    atk: 8,
-    def: 3,
-    spd: 7,
-    move: 4,
-    range: [2, 3],
-    hit: 85,
-    crit: 10,
-    color: "#579f74",
-    accent: "#e8c77b",
-    desc: "Ranged attacker with keen aim",
+    label: 'Archer', glyph: 'A', hp: 20, atk: 10, def: 2, move: 5,
+    range: [2, 3], crit: 15, splash: false, healPower: 0,
+    blurb: 'Longbow. Deadly from the highland.',
+    color: '#7fc46a', dark: '#4a7a3a',
   },
   mage: {
-    name: "Mage",
-    hp: 16,
-    atk: 11,
-    def: 2,
-    spd: 6,
-    move: 4,
-    range: [1, 2],
-    hit: 80,
-    crit: 5,
-    splash: true,
-    color: "#8274d4",
-    accent: "#f0a75e",
-    desc: "Arcane striker whose spells can splash",
+    label: 'Mage', glyph: 'M', hp: 18, atk: 13, def: 1, move: 4,
+    range: [1, 2], crit: 10, splash: true, healPower: 0,
+    blurb: 'Ember blast splashes neighbours.',
+    color: '#b07fd4', dark: '#6f4a8f',
   },
   cleric: {
-    name: "Cleric",
-    hp: 18,
-    atk: 4,
-    def: 3,
-    spd: 6,
-    move: 4,
-    range: [1, 1],
-    hit: 85,
-    heal: 10,
-    color: "#dbd5b8",
-    accent: "#e4a84e",
-    desc: "Restores a nearby ally's strength",
+    label: 'Cleric', glyph: 'C', hp: 20, atk: 6, def: 3, move: 5,
+    range: [1, 2], crit: 0, splash: false, healPower: 12,
+    blurb: 'Mends allies. Keep her standing.',
+    color: '#f2e3b3', dark: '#b39b55',
   },
   scout: {
-    name: "Scout",
-    hp: 20,
-    atk: 7,
-    def: 4,
-    spd: 10,
-    move: 6,
-    range: [1, 1],
-    hit: 95,
-    crit: 25,
-    color: "#d18a54",
-    accent: "#f0d18a",
-    desc: "Fast skirmisher with deadly criticals",
+    label: 'Scout', glyph: 'S', hp: 22, atk: 9, def: 3, move: 7,
+    range: [1, 1], crit: 35, splash: false, healPower: 0,
+    blurb: 'Fast blade, frequent criticals.',
+    color: '#5ab8c9', dark: '#2f7284',
   },
-  brute: {
-    name: "Brute",
-    hp: 34,
-    atk: 11,
-    def: 5,
-    spd: 3,
-    move: 3,
-    range: [1, 1],
-    hit: 75,
-    crit: 0,
-    color: "#a94b4e",
-    accent: "#e0a15f",
-    desc: "Armored warlord who commands the field",
+  brigand: {
+    label: 'Brigand', glyph: 'B', hp: 22, atk: 9, def: 3, move: 5,
+    range: [1, 1], crit: 10, splash: false, healPower: 0,
+    blurb: 'Roadside cutthroat.',
+    color: '#c96a5a', dark: '#7d3a2f',
   },
   hexer: {
-    name: "Hexer",
-    hp: 19,
-    atk: 9,
-    def: 2,
-    spd: 6,
-    move: 4,
-    range: [1, 2],
-    hit: 80,
-    crit: 5,
-    splash: true,
-    color: "#9b527c",
-    accent: "#d8946e",
-    desc: "Casts curses that scorch nearby foes",
+    label: 'Hexer', glyph: 'H', hp: 17, atk: 12, def: 1, move: 4,
+    range: [1, 2], crit: 10, splash: true, healPower: 0,
+    blurb: 'Cursed fire, splashing wide.',
+    color: '#9e4a6b', dark: '#5f2a40',
+  },
+  warlord: {
+    label: 'Warlord', glyph: 'W', hp: 44, atk: 15, def: 7, move: 4,
+    range: [1, 1], crit: 15, splash: false, healPower: 0,
+    blurb: 'The Ash Warlord himself.',
+    color: '#e04a3a', dark: '#7d1f14',
   },
 };
 
+// Experience needed to gain a level, and what a level grants.
+export const XP_PER_LEVEL = 100;
+export const LEVEL_GAIN = { hp: 4, atk: 2, def: 1 };
+
+// Deterministic pseudo-random generator so battles are reproducible
+// and screenshots always render the same scene.
+export function makeRng(seed) {
+  let s = seed >>> 0;
+  return function next() {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
