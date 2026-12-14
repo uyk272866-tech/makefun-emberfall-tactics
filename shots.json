@@ -1,5 +1,1 @@
-[
-  { "name": "1-play.jpg", "query": "?shot=play&seed=7" },
-  { "name": "2-start.jpg", "query": "?shot=start&seed=7" },
-  { "name": "3-end.jpg", "query": "?shot=end&seed=7" }
-]
+{"screenshots":[{"file":"screenshots/1-play.jpg","height":720,"url":"game/index.html?shot=play","width":1152},{"file":"screenshots/2-start.jpg","height":720,"url":"game/index.html?shot=start","width":1152},{"file":"screenshots/3-end.jpg","height":720,"url":"game/index.html?shot=end","width":1152}]}
